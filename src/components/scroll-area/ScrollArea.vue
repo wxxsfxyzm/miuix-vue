@@ -22,8 +22,28 @@
 
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { animate, motionValue } from 'motion-v'
+import type { MiuixTopAppBarScrollBehavior } from '../top-app-bar/useTopAppBarScrollBehavior'
 
 defineOptions({ name: 'MiuixScrollArea' })
+
+interface Props {
+  topAppBarScrollBehavior?: MiuixTopAppBarScrollBehavior | null
+}
+
+const props = withDefaults(defineProps<Props>(), {
+  topAppBarScrollBehavior: null,
+})
+
+interface MiuixScrollAreaScrollPayload {
+  scrollTop: number
+  deltaY: number
+  clientHeight: number
+  scrollHeight: number
+}
+
+const emit = defineEmits<{
+  scroll: [payload: MiuixScrollAreaScrollPayload]
+}>()
 
 // ScrollBarDefaults (dp = px @ 1x DPR).
 const THUMB_WIDTH = 3.64
@@ -57,6 +77,63 @@ const thumbStyle = computed(() => ({
   height: `${thumbHeight.value}px`,
   transform: `translateY(${thumbTop.value}px)`,
 }))
+
+let lastScrollTop = 0
+
+function emitScroll(deltaY?: number): void {
+  const vp = viewportRef.value
+  if (!vp) return
+  const nextTop = vp.scrollTop
+  emit('scroll', {
+    scrollTop: nextTop,
+    deltaY: deltaY ?? nextTop - lastScrollTop,
+    clientHeight: vp.clientHeight,
+    scrollHeight: vp.scrollHeight,
+  })
+  lastScrollTop = nextTop
+}
+
+function maxScrollTop(vp: HTMLElement): number {
+  return Math.max(0, vp.scrollHeight - vp.clientHeight)
+}
+
+function finishManualScroll(deltaY: number): void {
+  recompute()
+  emitScroll(deltaY)
+  if (!hasOverflow.value) return
+  showBar()
+  if (!highlighted.value) scheduleHide()
+}
+
+function applyTopAppBarDelta(deltaY: number): boolean {
+  const vp = viewportRef.value
+  const behavior = props.topAppBarScrollBehavior
+  if (!vp || !behavior || deltaY === 0) return false
+
+  if (deltaY > 0 && behavior.state.heightOffset > behavior.state.heightOffsetLimit) {
+    const consumed = behavior.collapseBy(deltaY)
+    const rest = deltaY - consumed
+    if (rest > 0) vp.scrollTop = Math.min(maxScrollTop(vp), vp.scrollTop + rest)
+    finishManualScroll(deltaY)
+    return true
+  }
+
+  if (deltaY < 0 && behavior.state.heightOffset < 0) {
+    const requestedUp = -deltaY
+    const contentConsumed = Math.min(vp.scrollTop, requestedUp)
+    if (contentConsumed > 0) vp.scrollTop -= contentConsumed
+    const rest = requestedUp - contentConsumed
+    const expanded = rest > 0 ? behavior.expandBy(rest) : 0
+    if (contentConsumed > 0 || expanded > 0) {
+      finishManualScroll(deltaY)
+      return true
+    }
+  }
+
+  if (deltaY < 0 && vp.scrollTop <= 0) return true
+
+  return false
+}
 
 function recompute(): void {
   const vp = viewportRef.value
@@ -99,9 +176,43 @@ function scheduleHide(): void {
 
 function onScroll(): void {
   recompute()
+  emitScroll()
   if (!hasOverflow.value) return
   showBar()
   if (!highlighted.value) scheduleHide()
+}
+
+function onWheel(e: WheelEvent): void {
+  if (!e.cancelable) return
+
+  if (applyTopAppBarDelta(e.deltaY)) {
+    e.preventDefault()
+  }
+}
+
+let lastTouchY: number | null = null
+
+function onTouchStart(e: TouchEvent): void {
+  if (e.touches.length !== 1) {
+    lastTouchY = null
+    return
+  }
+  lastTouchY = e.touches[0]?.clientY ?? null
+}
+
+function onTouchMove(e: TouchEvent): void {
+  const y = e.touches[0]?.clientY
+  if (y == null || lastTouchY == null) return
+
+  const deltaY = lastTouchY - y
+  if (e.cancelable && applyTopAppBarDelta(deltaY)) {
+    e.preventDefault()
+  }
+  lastTouchY = y
+}
+
+function onTouchEnd(): void {
+  lastTouchY = null
 }
 
 function onRootMove(e: PointerEvent): void {
@@ -159,6 +270,11 @@ let ro: ResizeObserver | null = null
 
 onMounted(() => {
   recompute()
+  rootRef.value?.addEventListener('wheel', onWheel, { passive: false })
+  rootRef.value?.addEventListener('touchstart', onTouchStart, { passive: false })
+  rootRef.value?.addEventListener('touchmove', onTouchMove, { passive: false })
+  rootRef.value?.addEventListener('touchend', onTouchEnd)
+  rootRef.value?.addEventListener('touchcancel', onTouchEnd)
   if (typeof ResizeObserver !== 'undefined') {
     ro = new ResizeObserver(() => recompute())
     if (viewportRef.value) ro.observe(viewportRef.value)
@@ -167,6 +283,11 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  rootRef.value?.removeEventListener('wheel', onWheel)
+  rootRef.value?.removeEventListener('touchstart', onTouchStart)
+  rootRef.value?.removeEventListener('touchmove', onTouchMove)
+  rootRef.value?.removeEventListener('touchend', onTouchEnd)
+  rootRef.value?.removeEventListener('touchcancel', onTouchEnd)
   ro?.disconnect()
   ro = null
   visAnim?.stop()
@@ -180,7 +301,14 @@ defineExpose({
   setScrollTop: (top: number): void => {
     if (!viewportRef.value) return
     viewportRef.value.scrollTop = top
+    props.topAppBarScrollBehavior?.syncWithScrollTop(top)
     recompute()
+    emitScroll(0)
+  },
+  syncScroll: (): void => {
+    recompute()
+    props.topAppBarScrollBehavior?.syncWithScrollTop(viewportRef.value?.scrollTop ?? 0)
+    emitScroll(0)
   },
 })
 </script>
@@ -208,6 +336,7 @@ defineExpose({
 .m-scroll-area {
   position: relative;
   box-sizing: border-box;
+  overscroll-behavior: contain;
   overflow: hidden;
 
   &__viewport {
@@ -216,6 +345,7 @@ defineExpose({
     box-sizing: border-box;
     overflow-x: hidden;
     overflow-y: auto;
+    overscroll-behavior-y: contain;
     // Hide the native bar — the miuix overlay thumb replaces it.
     scrollbar-width: none;
     -ms-overflow-style: none;

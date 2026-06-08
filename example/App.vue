@@ -1,14 +1,16 @@
 <script setup lang="ts">
 // miuix-vue example app
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   MiuixIcon,
   MiuixIconButton,
   MiuixNavigationBar,
   MiuixScrollArea,
+  MiuixSmallTopAppBar,
   MiuixSnackbarHost,
   MiuixTopAppBar,
   useTheme,
+  useTopAppBarScrollBehavior,
   type MiuixNavigationItem,
 } from '@/index'
 import { Create, Edit, HorizontalSplit, Image, Settings, Theme } from '@/icons/extended'
@@ -34,12 +36,27 @@ const navIcons = [HorizontalSplit, Create, Image, Edit, Settings]
 const navIndex = ref(0)
 const activePage = computed(() => pages[navIndex.value])
 const activeTitle = computed(() => titles[navIndex.value])
+const topBarScrollBehavior = useTopAppBarScrollBehavior()
+const viewportWidth = ref(typeof window === 'undefined' ? 0 : window.innerWidth)
+const viewportHeight = ref(typeof window === 'undefined' ? 0 : window.innerHeight)
+const isWideScreen = computed(() => {
+  const width = viewportWidth.value
+  const height = viewportHeight.value
+  return width >= 840 || (width >= 600 && height / width < 1.2)
+})
+
+function syncViewportSize(): void {
+  viewportWidth.value = window.innerWidth
+  viewportHeight.value = window.innerHeight
+  nextTick(() => scrollerRef.value?.syncScroll())
+}
 
 // Each tab keeps its own scroll position: save the outgoing tab's scrollTop
 // before the switch, restore the incoming tab's on page enter.
 interface Scroller {
   getScrollTop: () => number
   setScrollTop: (top: number) => void
+  syncScroll: () => void
 }
 const scrollerRef = ref<Scroller | null>(null)
 const scrollPositions = new Map<number, number>()
@@ -68,6 +85,8 @@ function syncSnackbarInset(): void {
 }
 
 onMounted(() => {
+  window.addEventListener('resize', syncViewportSize)
+  syncViewportSize()
   if (bottomBarRef.value) {
     barObserver = new ResizeObserver(syncSnackbarInset)
     barObserver.observe(bottomBarRef.value)
@@ -76,6 +95,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('resize', syncViewportSize)
   barObserver?.disconnect()
   document.documentElement.style.removeProperty('--m-snackbar-inset-bottom')
 })
@@ -84,7 +104,24 @@ onBeforeUnmount(() => {
 <template>
   <div class="app">
     <div class="app__top">
-      <MiuixTopAppBar :title="activeTitle" class="app__bar">
+      <MiuixSmallTopAppBar
+        v-if="isWideScreen"
+        :title="activeTitle"
+        :scroll-behavior="topBarScrollBehavior"
+        class="app__bar"
+      >
+        <template #actions>
+          <MiuixIconButton aria-label="Toggle theme" @click="toggleTheme">
+            <MiuixIcon :icon="Theme" :size="24" />
+          </MiuixIconButton>
+        </template>
+      </MiuixSmallTopAppBar>
+      <MiuixTopAppBar
+        v-else
+        :title="activeTitle"
+        :scroll-behavior="topBarScrollBehavior"
+        class="app__bar"
+      >
         <template #actions>
           <MiuixIconButton aria-label="Toggle theme" @click="toggleTheme">
             <MiuixIcon :icon="Theme" :size="24" />
@@ -93,7 +130,11 @@ onBeforeUnmount(() => {
       </MiuixTopAppBar>
     </div>
 
-    <MiuixScrollArea ref="scrollerRef" class="app__body">
+    <MiuixScrollArea
+      ref="scrollerRef"
+      class="app__body"
+      :top-app-bar-scroll-behavior="topBarScrollBehavior"
+    >
       <Transition name="page" mode="out-in" @enter="onPageEnter">
         <KeepAlive>
           <component :is="activePage" :key="navIndex" />
@@ -122,6 +163,7 @@ html,
 body {
   margin: 0;
   height: 100%;
+  overscroll-behavior-y: none;
 }
 
 body {

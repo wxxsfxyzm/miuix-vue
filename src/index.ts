@@ -50,7 +50,14 @@ export { MiuixSearchBar } from './components/search-bar'
 export { MiuixNumberPicker } from './components/number-picker'
 export { MiuixColorPicker } from './components/color-picker'
 export { MiuixFloatingActionButton } from './components/fab'
-export { MiuixTopAppBar } from './components/top-app-bar'
+export {
+  MiuixTopAppBar,
+  MiuixSmallTopAppBar,
+  useTopAppBarScrollBehavior,
+  type MiuixScrollAreaScrollPayload,
+  type MiuixTopAppBarScrollBehavior,
+  type MiuixTopAppBarState,
+} from './components/top-app-bar'
 export { MiuixNavigationBar, type MiuixNavigationItem } from './components/navigation-bar'
 export { MiuixBottomSheet } from './components/bottom-sheet'
 export { MiuixScrollArea } from './components/scroll-area'

@@ -10,6 +10,9 @@ import { buildDefines } from './vite.meta'
 // https://vite.dev/config/
 export default defineConfig({
   define: buildDefines(),
+  server: {
+    host: '0.0.0.0',
+  },
   plugins: [
     vue(),
     vueDevTools(),
